@@ -1,0 +1,5 @@
+company,ticker,fiscal_year,fiscal_year_end,form,source_url,local_path
+Apple Inc.,AAPL,2023,2023-09-30,10-K,https://www.sec.gov/Archives/edgar/data/320193/000032019323000106/aapl-20230930.htm,data/raw/aapl-20230930.htm
+Microsoft Corporation,MSFT,2023,2023-06-30,10-K,https://www.sec.gov/Archives/edgar/data/789019/000095017023035122/msft-20230630.htm,data/raw/msft-20230630.htm
+Apple Inc.,AAPL,2024,2024-09-28,10-K,https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm,data/raw/aapl-20240928.htm
+Microsoft Corporation,MSFT,2024,2024-06-30,10-K,https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm,data/raw/msft-20240630.htm
