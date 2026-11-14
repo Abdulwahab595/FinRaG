@@ -1,0 +1,15 @@
+embedding:
+  model_id: sentence-transformers/all-MiniLM-L6-v2
+  revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+  weights_sha256: 53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db
+  max_seq_length: 320
+  batch_size: 32
+generation:
+  model_id: Qwen/Qwen2.5-0.5B-Instruct
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775
+  max_new_tokens: 96
+training:
+  epochs: 2
+  batch_size: 6
+  learning_rate: 0.00002
+  seed: 42

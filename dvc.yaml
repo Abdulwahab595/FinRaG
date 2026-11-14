@@ -1,0 +1,38 @@
+stages:
+  preprocess:
+    cmd: python preprocess.py
+    deps:
+      - preprocess.py
+      - filings.csv
+      - data/raw
+    outs:
+      - data/processed/filing_blocks.jsonl:
+          persist: true
+  chunk:
+    cmd: python chunk.py
+    deps:
+      - chunk.py
+      - data/processed/filing_blocks.jsonl
+    outs:
+      - data/processed/filing_chunks.jsonl:
+          persist: true
+  embed:
+    cmd: python embed.py
+    deps:
+      - embed.py
+      - requirements.txt
+      - data/processed/filing_chunks.jsonl
+    params:
+      - embedding
+    outs:
+      - data/processed/filing_embeddings.npz:
+          persist: true
+  prepare_training:
+    cmd: python prepare_training.py
+    deps:
+      - prepare_training.py
+      - evaluation/questions.jsonl
+      - data/processed/filing_chunks.jsonl
+    outs:
+      - data/processed/training_pairs.jsonl:
+          persist: true

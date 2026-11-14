@@ -1,0 +1,88 @@
+schema: '2.0'
+stages:
+  preprocess:
+    cmd: python preprocess.py
+    deps:
+    - path: data/raw
+      hash: md5
+      md5: 12963be2e201b94666b658d7da299cf4.dir
+      size: 19920236
+      nfiles: 4
+    - path: filings.csv
+      hash: md5
+      md5: e82f210d86a358967e76493e0a3342a5
+      size: 684
+    - path: preprocess.py
+      hash: md5
+      md5: 5b9ce37175293b509498d2a31b3cbfd8
+      size: 5541
+    outs:
+    - path: data/processed/filing_blocks.jsonl
+      hash: md5
+      md5: bd09313edda534fa12c274f331d948c2
+      size: 4449791
+  chunk:
+    cmd: python chunk.py
+    deps:
+    - path: chunk.py
+      hash: md5
+      md5: 57fdfc87c815e509a8c6ad66d30ec79f
+      size: 6404
+    - path: data/processed/filing_blocks.jsonl
+      hash: md5
+      md5: bd09313edda534fa12c274f331d948c2
+      size: 4449791
+    outs:
+    - path: data/processed/filing_chunks.jsonl
+      hash: md5
+      md5: 1ab612173542ea4375cdeca486b7d900
+      size: 4321014
+  embed:
+    cmd: python embed.py
+    deps:
+    - path: data/processed/filing_chunks.jsonl
+      hash: md5
+      md5: 1ab612173542ea4375cdeca486b7d900
+      size: 4321014
+    - path: embed.py
+      hash: md5
+      md5: 2c1b452ac7414aa3cec179197987a320
+      size: 3788
+    - path: requirements.txt
+      hash: md5
+      md5: 32363c16a51faecc3c42d074cf94da0b
+      size: 194
+    params:
+      params.yaml:
+        embedding:
+          model_id: sentence-transformers/all-MiniLM-L6-v2
+          revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+          weights_sha256:
+            53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db
+          max_seq_length: 320
+          batch_size: 32
+    outs:
+    - path: data/processed/filing_embeddings.npz
+      hash: md5
+      md5: cfbc77ea751a8a3cd5bb1fc56ceff224
+      size: 6784582
+  prepare_training:
+    cmd: python prepare_training.py
+    deps:
+    - path: data/processed/filing_chunks.jsonl
+      hash: md5
+      md5: 1ab612173542ea4375cdeca486b7d900
+      size: 4321014
+    - path: evaluation/questions.jsonl
+      hash: md5
+      md5: 37808fc0093a25b18bca3e67f549d679
+      size: 2616
+    - path: prepare_training.py
+      hash: md5
+      md5: 710a11720581352e3e3a3a22861b1e48
+      size: 5275
+    outs:
+    - path: data/processed/training_pairs.jsonl
+      hash: md5
+      md5: 5c6a9cb140dd42f00f7100e158a348e7
+      size: 8564
