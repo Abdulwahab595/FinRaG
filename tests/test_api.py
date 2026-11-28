@@ -1,21 +1,51 @@
-"""Automated unit and integration tests for the FinRaG FastAPI inference server."""
+"""Comprehensive automated CI test suite checking code, config, RAG logic, pgvector DB, and FastAPI."""
 
 from decimal import Decimal
+import json
+import os
+import py_compile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+import numpy as np
+import psycopg
+from psycopg.rows import dict_row
+import yaml
 
+import answer
 import app as finrag_app
+import comparison
 from comparison import Revenue
+import retrieval
 
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_SCRIPTS = (
+    'agents.py',
+    'answer.py',
+    'app.py',
+    'chunk.py',
+    'comparison.py',
+    'embed.py',
+    'evaluate.py',
+    'prepare_training.py',
+    'preprocess.py',
+    'retrieval.py',
+    'train.py',
+)
 
 SAMPLE_HITS = [
     {
         'chunk_id': 'msft-2024-10k-r12',
         'ticker': 'MSFT',
         'fiscal_year': 2024,
-        'text': 'INCOME STATEMENTS\n(In millions, except per share amounts)\nTotal revenue | June 30, 2024: $245,122 | June 30, 2023: $211,915',
+        'text': (
+            'INCOME STATEMENTS\n'
+            '(In millions, except per share amounts)\n'
+            'Total revenue | June 30, 2024: $245,122 | June 30, 2023: $211,915'
+        ),
         'citation_url': 'https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm#income',
         'similarity': 0.8921,
         'rrf_score': 0.0952,
@@ -23,7 +53,98 @@ SAMPLE_HITS = [
 ]
 
 
+class ProjectIntegrityTests(unittest.TestCase):
+    """Check that no project script, configuration, or DVC pipeline file is broken."""
+
+    def test_all_python_scripts_compile_cleanly(self):
+        for script_name in PROJECT_SCRIPTS:
+            script_path = REPO_ROOT / script_name
+            self.assertTrue(script_path.is_file(), f'Missing script: {script_name}')
+            py_compile.compile(str(script_path), doraise=True)
+
+    def test_params_yaml_and_dvc_pipeline_valid(self):
+        params = yaml.safe_load((REPO_ROOT / 'params.yaml').read_text(encoding='utf-8'))
+        self.assertIn('embedding', params)
+        self.assertIn('generation', params)
+        self.assertIn('training', params)
+        self.assertEqual(params['embedding']['max_seq_length'], 320)
+
+        dvc_yaml = yaml.safe_load((REPO_ROOT / 'dvc.yaml').read_text(encoding='utf-8'))
+        dvc_lock = yaml.safe_load((REPO_ROOT / 'dvc.lock').read_text(encoding='utf-8'))
+        expected_stages = {'preprocess', 'chunk', 'embed', 'prepare_training'}
+        self.assertEqual(set(dvc_yaml['stages'].keys()), expected_stages)
+        self.assertEqual(set(dvc_lock['stages'].keys()), expected_stages)
+
+    def test_evaluation_questions_and_filings_manifest(self):
+        questions_path = REPO_ROOT / 'evaluation' / 'questions.jsonl'
+        cases = [json.loads(line) for line in questions_path.read_text(encoding='utf-8').splitlines() if line]
+        self.assertEqual(len(cases), 12)
+        self.assertEqual(len({c['id'] for c in cases}), 12)
+
+        filings_lines = (REPO_ROOT / 'filings.csv').read_text(encoding='utf-8').strip().splitlines()
+        self.assertEqual(len(filings_lines), 5)  # header + 4 SEC 10-K filings
+
+
+class CoreLogicTests(unittest.TestCase):
+    """Check citation verification, hallucination blocking, revenue extraction, and RRF fusion."""
+
+    def test_citation_checker_accepts_grounded_numbers_and_rejects_hallucinations(self):
+        passages = ['MSFT FY2024\nTotal revenue was $245,122 million in fiscal 2024.']
+        valid_text, refs = answer.check_answer(
+            "Microsoft's total revenue was $245,122 million in 2024. [1]", passages
+        )
+        self.assertEqual(refs, [1])
+        self.assertIn('245,122', valid_text)
+
+        # Hallucinated number (999,999 not in evidence) must be blocked
+        rejected_text, rejected_refs = answer.check_answer(
+            "Microsoft's total revenue was $999,999 million in 2024. [1]", passages
+        )
+        self.assertEqual(rejected_text, answer.INSUFFICIENT)
+        self.assertEqual(rejected_refs, [])
+
+    def test_income_statement_revenue_extraction_and_growth_math(self):
+        rows = [
+            {
+                'ticker': 'AAPL',
+                'fiscal_year': 2023,
+                'text': 'CONSOLIDATED STATEMENTS OF OPERATIONS\n(In millions)\nTotal net sales | September 30, 2023: $383,285',
+                'citation_url': 'https://sec.gov/aapl-2023',
+            },
+            {
+                'ticker': 'AAPL',
+                'fiscal_year': 2024,
+                'text': 'CONSOLIDATED STATEMENTS OF OPERATIONS\n(In millions)\nTotal net sales | September 28, 2024: $391,035',
+                'citation_url': 'https://sec.gov/aapl-2024',
+            },
+            {
+                'ticker': 'MSFT',
+                'fiscal_year': 2023,
+                'text': 'INCOME STATEMENTS\n(In millions)\nTotal revenue | June 30, 2023: $211,915',
+                'citation_url': 'https://sec.gov/msft-2023',
+            },
+            {
+                'ticker': 'MSFT',
+                'fiscal_year': 2024,
+                'text': 'INCOME STATEMENTS\n(In millions)\nTotal revenue | June 30, 2024: $245,122',
+                'citation_url': 'https://sec.gov/msft-2024',
+            },
+        ]
+        verified = comparison.verify_revenue(rows)
+        results = comparison.calculate_growth(verified, ['AAPL', 'MSFT'], 2023, 2024)
+        self.assertAlmostEqual(float(results[0][3]), 2.02199, places=4)
+        self.assertAlmostEqual(float(results[1][3]), 15.66996, places=4)
+
+    def test_reciprocal_rank_fusion_orders_consensus_hit_first(self):
+        semantic = [{'chunk_id': 'c1', 'text': 'a'}, {'chunk_id': 'c2', 'text': 'b'}]
+        keyword = [{'chunk_id': 'c2', 'text': 'b'}, {'chunk_id': 'c3', 'text': 'c'}]
+        fused = retrieval.fuse_rankings((semantic, keyword), limit=2)
+        self.assertEqual(fused[0]['chunk_id'], 'c2')
+
+
 class FinRaGFastAPITests(unittest.TestCase):
+    """Check FastAPI routes, Web UI, healthcheck, search, RAG answer, and revenue comparison."""
+
     def test_openapi_schema_registers_all_endpoints(self):
         schema = finrag_app.app.openapi()
         self.assertEqual(schema['info']['title'], 'FinRaG Inference Server')
@@ -118,6 +239,24 @@ class FinRaGFastAPITests(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             finrag_app.compare_companies(payload)
         self.assertEqual(ctx.exception.status_code, 422)
+
+
+class LiveDatabaseSmokeTest(unittest.TestCase):
+    """When FINRAG_DATABASE_URL is reachable, verify pgvector extension and SQL queries."""
+
+    def test_pgvector_connection_if_configured(self):
+        dsn = os.environ.get('FINRAG_DATABASE_URL')
+        if not dsn:
+            self.skipTest('FINRAG_DATABASE_URL not set')
+        try:
+            with psycopg.connect(dsn, connect_timeout=2, row_factory=dict_row) as conn:
+                conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
+                row = conn.execute("SELECT '[1,2,3]'::vector <=> '[1,2,3]'::vector AS dist").fetchone()
+                self.assertAlmostEqual(float(row['dist']), 0.0, places=5)
+        except psycopg.OperationalError:
+            if os.environ.get('GITHUB_ACTIONS') == 'true':
+                self.fail('PostgreSQL pgvector service container is unreachable in CI!')
+            self.skipTest('Local PostgreSQL server not reachable from current environment')
 
 
 if __name__ == '__main__':
