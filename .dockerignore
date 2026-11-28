@@ -1,0 +1,10 @@
+.venv/
+.git/
+.model-cache/
+.mlflow/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.dvc/cache/
+.dvc/tmp/

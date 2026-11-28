@@ -1,0 +1,70 @@
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg17
+    container_name: finrag-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finrag}
+      POSTGRES_USER: ${POSTGRES_USER:-finrag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finrag}
+    ports:
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-finrag} -d $${POSTGRES_DB:-finrag}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${FINRAG_IMAGE:-finrag-api:latest}
+    container_name: finrag-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FINRAG_DATABASE_URL: postgresql://${POSTGRES_USER:-finrag}:${POSTGRES_PASSWORD:-finrag}@db:5432/${POSTGRES_DB:-finrag}
+      FINRAG_AUTO_INDEX: ${FINRAG_AUTO_INDEX:-1}
+      FINRAG_PRELOAD_MODELS: ${FINRAG_PRELOAD_MODELS:-0}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - model_cache:/app/.model-cache
+      - mlflow_data:/app/.mlflow
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${FINRAG_IMAGE:-finrag-api:latest}
+    container_name: finrag-mlflow
+    restart: unless-stopped
+    command:
+      - python
+      - -m
+      - mlflow
+      - server
+      - --backend-store-uri
+      - sqlite:////app/.mlflow/tracking.db
+      - --default-artifact-root
+      - /app/.mlflow/artifacts
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/app/.mlflow
+
+volumes:
+  pgdata:
+  model_cache:
+  mlflow_data:
