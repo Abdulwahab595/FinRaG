@@ -31,6 +31,7 @@ services:
       FINRAG_DATABASE_URL: postgresql://${POSTGRES_USER:-finrag}:${POSTGRES_PASSWORD:-finrag}@db:5432/${POSTGRES_DB:-finrag}
       FINRAG_AUTO_INDEX: ${FINRAG_AUTO_INDEX:-1}
       FINRAG_PRELOAD_MODELS: ${FINRAG_PRELOAD_MODELS:-0}
+      DAGSHUB_TOKEN: ${DAGSHUB_TOKEN:-}
       MLFLOW_TRACKING_URI: http://mlflow:5000
     ports:
       - "8000:8000"
@@ -38,6 +39,12 @@ services:
       - ./data:/app/data
       - model_cache:/app/.model-cache
       - mlflow_data:/app/.mlflow
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 5
 
   mlflow:
     image: ${FINRAG_IMAGE:-finrag-api:latest}
@@ -60,6 +67,12 @@ services:
       - "5000:5000"
     volumes:
       - mlflow_data:/app/.mlflow
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
 
 volumes:
   pgdata:

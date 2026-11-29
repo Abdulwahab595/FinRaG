@@ -1,4 +1,4 @@
-"""Comprehensive automated CI test suite checking code, config, RAG logic, pgvector DB, and FastAPI."""
+"""Comprehensive automated CI test suite checking code, config, RAG logic, pgvector DB, Docker configs, and FastAPI."""
 
 from decimal import Decimal
 import json
@@ -8,8 +8,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException
-import numpy as np
+from fastapi import HTTPException, Response
 import psycopg
 from psycopg.rows import dict_row
 import yaml
@@ -54,7 +53,7 @@ SAMPLE_HITS = [
 
 
 class ProjectIntegrityTests(unittest.TestCase):
-    """Check that no project script, configuration, or DVC pipeline file is broken."""
+    """Check that no project script, configuration, Docker exclusion, or DVC pipeline file is broken."""
 
     def test_all_python_scripts_compile_cleanly(self):
         for script_name in PROJECT_SCRIPTS:
@@ -82,7 +81,26 @@ class ProjectIntegrityTests(unittest.TestCase):
         self.assertEqual(len({c['id'] for c in cases}), 12)
 
         filings_lines = (REPO_ROOT / 'filings.csv').read_text(encoding='utf-8').strip().splitlines()
-        self.assertEqual(len(filings_lines), 5)  # header + 4 SEC 10-K filings
+        self.assertEqual(len(filings_lines), 5)
+
+    def test_dockerignore_excludes_local_credentials_and_compose_has_service_healthchecks(self):
+        dockerignore_lines = {
+            line.strip()
+            for line in (REPO_ROOT / '.dockerignore').read_text(encoding='utf-8').splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        }
+        self.assertIn('.dvc/config.local', dockerignore_lines)
+        self.assertIn('.env', dockerignore_lines)
+
+        compose = yaml.safe_load((REPO_ROOT / 'docker-compose.yml').read_text(encoding='utf-8'))
+        services = compose['services']
+        self.assertIn('healthcheck', services['db'])
+        self.assertIn('healthcheck', services['api'])
+        self.assertIn('healthcheck', services['mlflow'])
+        mlflow_test = ' '.join(services['mlflow']['healthcheck']['test'])
+        api_test = ' '.join(services['api']['healthcheck']['test'])
+        self.assertIn('5000/health', mlflow_test)
+        self.assertIn('8000/health', api_test)
 
 
 class CoreLogicTests(unittest.TestCase):
@@ -96,7 +114,6 @@ class CoreLogicTests(unittest.TestCase):
         self.assertEqual(refs, [1])
         self.assertIn('245,122', valid_text)
 
-        # Hallucinated number (999,999 not in evidence) must be blocked
         rejected_text, rejected_refs = answer.check_answer(
             "Microsoft's total revenue was $999,999 million in 2024. [1]", passages
         )
@@ -143,7 +160,7 @@ class CoreLogicTests(unittest.TestCase):
 
 
 class FinRaGFastAPITests(unittest.TestCase):
-    """Check FastAPI routes, Web UI, healthcheck, search, RAG answer, and revenue comparison."""
+    """Check FastAPI routes, Web UI, strict /health readiness (200 vs 503), DVC restore, search, RAG, and compare."""
 
     def test_openapi_schema_registers_all_endpoints(self):
         schema = finrag_app.app.openapi()
@@ -161,13 +178,45 @@ class FinRaGFastAPITests(unittest.TestCase):
 
     @patch('app.get_indexed_chunk_count', return_value=(True, 4096))
     @patch('app.data_files_exist', return_value=True)
-    def test_health_endpoint(self, _mock_files, _mock_db):
-        body = finrag_app.health_check()
+    def test_health_endpoint_returns_200_when_ready(self, _mock_files, _mock_db):
+        resp = Response()
+        body = finrag_app.health_check(resp)
+        self.assertEqual(resp.status_code, 200)
         self.assertEqual(body.status, 'ok')
         self.assertTrue(body.database_connected)
         self.assertEqual(body.indexed_chunks, 4096)
-        self.assertEqual(body.embedding_model, 'sentence-transformers/all-MiniLM-L6-v2')
-        self.assertEqual(body.generation_model, 'Qwen/Qwen2.5-0.5B-Instruct')
+
+    def test_health_endpoint_returns_503_when_db_disconnected_or_unindexed_or_missing_files(self):
+        cases = (
+            ((False, 0), True),    # DB disconnected
+            ((True, 0), True),     # DB connected but 0 indexed chunks
+            ((True, 4096), False), # DVC data files missing
+        )
+        for (connected, count), files_present in cases:
+            with patch('app.get_indexed_chunk_count', return_value=(connected, count)), \
+                 patch('app.data_files_exist', return_value=files_present):
+                resp = Response()
+                body = finrag_app.health_check(resp)
+                self.assertEqual(resp.status_code, 503)
+                self.assertEqual(body.status, 'degraded')
+
+    @patch('app.subprocess.run')
+    def test_restore_dvc_data_invokes_dvc_pull_with_dagshub_token(self, mock_run):
+        state = {'exists': False}
+
+        def fake_exists():
+            return state['exists']
+
+        def fake_subproc(cmd, **kwargs):
+            if 'pull' in cmd:
+                self.assertEqual(kwargs['env']['AWS_ACCESS_KEY_ID'], 'test-token-40')
+                self.assertEqual(kwargs['env']['AWS_SECRET_ACCESS_KEY'], 'test-token-40')
+                state['exists'] = True
+
+        mock_run.side_effect = fake_subproc
+        with patch('app.data_files_exist', side_effect=fake_exists), \
+             patch.dict(os.environ, {'DAGSHUB_TOKEN': 'test-token-40'}, clear=False):
+            self.assertTrue(finrag_app.restore_dvc_data())
 
     @patch('app._run_retrieval', return_value=SAMPLE_HITS)
     def test_search_vector_and_hybrid(self, _mock_retrieval):

@@ -13,23 +13,8 @@ env:
 
 jobs:
   ci-test-and-validate:
-    name: CI — Check Code, Config, RAG Logic, pgvector DB & Docker Compose
+    name: CI — Code, RAG Logic, Docker Build & Multi-Container Compose Smoke Test
     runs-on: ubuntu-latest
-
-    services:
-      pgvector:
-        image: pgvector/pgvector:0.8.2-pg17
-        env:
-          POSTGRES_DB: finrag
-          POSTGRES_USER: finrag
-          POSTGRES_PASSWORD: finrag
-        ports:
-          - 55432:5432
-        options: >-
-          --health-cmd "pg_isready -U finrag -d finrag"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
 
     steps:
       - name: Checkout repository
@@ -42,42 +27,122 @@ jobs:
           cache: "pip"
 
       - name: Install Python dependencies
+        id: install_deps
         run: |
           python -m pip install --upgrade pip
           python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
       - name: Step 1 — Compile & syntax-check all Python files
+        id: syntax_check
         run: |
           python -m py_compile *.py tests/*.py
 
-      - name: Step 2 — Run automated test suite (DVC/Config, Citations, Revenue Math, FastAPI & pgvector)
+      - name: Step 2 — Validate Compose & build Docker image
+        id: docker_build
+        run: |
+          docker compose config -q
+          docker compose build api
+
+      - name: Step 3 — Start multi-container Compose stack & run unit/integration tests
+        id: compose_smoke
         env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
           FINRAG_DATABASE_URL: postgresql://finrag:finrag@127.0.0.1:55432/finrag
         run: |
+          set -e
+          # Start db, mlflow, and api containers via Docker Compose
+          docker compose up -d
+
+          # 1. Verify MLflow container health endpoint on port 5000
+          echo "Waiting for MLflow service on port 5000..."
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:5000/health; then
+              echo "MLflow service is healthy on port 5000."
+              break
+            fi
+            if [ "$i" -eq 20 ]; then
+              docker compose ps
+              docker compose logs mlflow
+              exit 1
+            fi
+            sleep 2
+          done
+
+          # 2. Run automated unit & pgvector integration test suite against Compose db
           python -m unittest discover -s tests -v
 
-      - name: Step 3 — Validate Dockerfile & Docker Compose configuration
-        run: |
-          test -f Dockerfile
-          docker compose config -q
+          # 3. Verify FastAPI container readiness behavior & live inference
+          if [ -n "$DAGSHUB_TOKEN" ]; then
+            echo "DAGSHUB_TOKEN provided; restoring DVC dataset and indexing 4,096 chunks..."
+            docker exec -u root -e AWS_ACCESS_KEY_ID="$DAGSHUB_TOKEN" -e AWS_SECRET_ACCESS_KEY="$DAGSHUB_TOKEN" finrag-api \
+              bash -c "python -m dvc config --local core.no_scm true && python -m dvc pull && chown -R finrag:finrag /app/data"
+            curl -fsS -X POST http://127.0.0.1:8000/index
+          else
+            echo "Verifying /health rejects unindexed service with HTTP 503..."
+            for i in {1..15}; do
+              STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/health || true)
+              if [ "$STATUS" = "503" ]; then
+                echo "Confirmed: /health returned HTTP 503 when unindexed."
+                break
+              fi
+              sleep 1
+            done
+            [ "$STATUS" = "503" ]
 
-      - name: Publish CI Health Report to GitHub Actions Summary
+            echo "Seeding consolidated statement rows into Compose stack for end-to-end container smoke test..."
+            docker exec -u root finrag-api python -c "
+          from pathlib import Path
+          import psycopg
+          Path('data/processed').mkdir(parents=True, exist_ok=True)
+          Path('data/processed/filing_chunks.jsonl').write_text('{}\n', encoding='utf-8')
+          Path('data/processed/filing_embeddings.npz').write_bytes(b'placeholder')
+          with psycopg.connect('postgresql://finrag:finrag@db:5432/finrag') as conn:
+              conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
+              conn.execute('''CREATE TABLE IF NOT EXISTS finrag_chunks (
+                  chunk_id text PRIMARY KEY, ticker text NOT NULL, fiscal_year integer NOT NULL,
+                  text text NOT NULL, citation_url text NOT NULL, embedding vector(384) NOT NULL)''')
+              vec = '[' + ','.join(['0.05']*384) + ']'
+              rows = [
+                  ('aapl-23', 'AAPL', 2023, 'CONSOLIDATED STATEMENTS OF OPERATIONS\n(In millions)\nTotal net sales | September 30, 2023: \$383,285', 'https://sec.gov/aapl23', vec),
+                  ('aapl-24', 'AAPL', 2024, 'CONSOLIDATED STATEMENTS OF OPERATIONS\n(In millions)\nTotal net sales | September 28, 2024: \$391,035', 'https://sec.gov/aapl24', vec),
+                  ('msft-23', 'MSFT', 2023, 'INCOME STATEMENTS\n(In millions)\nTotal revenue | June 30, 2023: \$211,915', 'https://sec.gov/msft23', vec),
+                  ('msft-24', 'MSFT', 2024, 'INCOME STATEMENTS\n(In millions)\nTotal revenue | June 30, 2024: \$245,122', 'https://sec.gov/msft24', vec),
+              ]
+              for r in rows:
+                  conn.execute('INSERT INTO finrag_chunks VALUES (%s,%s,%s,%s,%s,%s::vector) ON CONFLICT DO NOTHING', r)
+          "
+          fi
+
+          # 4. Verify /health now returns HTTP 200 OK and /compare returns verified growth
+          curl -fsS http://127.0.0.1:8000/health | grep -q '"status":"ok"'
+          COMPARE_OUT=$(curl -fsS -X POST http://127.0.0.1:8000/compare \
+            -H "Content-Type: application/json" \
+            -d '{"tickers":["AAPL","MSFT"],"from_year":2023,"to_year":2024}')
+          echo "Container /compare output: $COMPARE_OUT"
+          echo "$COMPARE_OUT" | grep -q '"growth_pct":2.02'
+          echo "$COMPARE_OUT" | grep -q '"growth_pct":15.67'
+
+      - name: Tear down Compose stack
+        if: always()
+        run: |
+          docker compose ps
+          docker compose down -v
+
+      - name: Publish Dynamic CI Health Report to GitHub Actions Summary
         if: always()
         run: |
           echo "## FinRaG Automated CI Health Report" >> $GITHUB_STEP_SUMMARY
-          echo "| Check | Target | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Target | Outcome |" >> $GITHUB_STEP_SUMMARY
           echo "| :--- | :--- | :--- |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Python Syntax & Imports** | All 11 project scripts (\`*.py\`) | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Pipeline Config & DVC Lock** | \`params.yaml\`, \`dvc.yaml\`, \`dvc.lock\`, \`filings.csv\` | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **RAG Citation & Revenue Math** | \`answer.py\`, \`comparison.py\`, \`retrieval.py\` | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **PostgreSQL + pgvector Service** | Live vector cosine distance & extension check | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **FastAPI Inference Server & UI** | \`/health\`, \`/index\`, \`/search\`, \`/answer\`, \`/compare\`, \`/agent/compare\` | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Container Configuration** | \`Dockerfile\` & \`docker-compose.yml\` schema validation | Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Dependency Installation** | \`requirements.txt\` | \`${{ steps.install_deps.outcome }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Python Syntax & Compile** | All 11 project scripts (\`*.py\`) | \`${{ steps.syntax_check.outcome }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Docker Image Build** | \`Dockerfile\` & \`docker compose build\` | \`${{ steps.docker_build.outcome }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Compose Smoke Test & Unit Suite** | \`db\`, \`mlflow\` (:5000), \`api\` (:8000 \`/health\` 503->200 & \`/compare\`) + 17 unit tests | \`${{ steps.compose_smoke.outcome }}\` |" >> $GITHUB_STEP_SUMMARY
 
   cd-deploy-aws:
     name: CD — Build & Push to Amazon ECR and Deploy to AWS EC2
     needs: ci-test-and-validate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phase2-fastapi-aws')
     runs-on: ubuntu-latest
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -89,14 +154,14 @@ jobs:
       DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
 
     steps:
-      - name: Check if AWS deployment secrets are configured
+      - name: Check AWS deployment secrets
         run: |
-          if [ -z "$AWS_ACCESS_KEY_ID" ]; then
-            echo "AWS_ACCESS_KEY_ID secret not configured yet; skipping live AWS ECR/EC2 deployment."
+          if [ -z "$AWS_ACCESS_KEY_ID" ] && [ -z "$EC2_HOST" ]; then
+            echo "AWS/EC2 deployment secrets not configured in repository settings; skipping remote CD push."
           fi
 
       - name: Checkout repository
-        if: env.AWS_ACCESS_KEY_ID != ''
+        if: env.AWS_ACCESS_KEY_ID != '' || env.EC2_HOST != ''
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials
@@ -113,7 +178,7 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Ensure Amazon ECR repository exists & build/push image
+      - name: Build & push image to Amazon ECR
         if: env.AWS_ACCESS_KEY_ID != ''
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
@@ -125,8 +190,8 @@ jobs:
           docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           docker push "$REGISTRY/$ECR_REPOSITORY:latest"
 
-      - name: Deploy multi-container stack to AWS EC2 via SSH
-        if: env.AWS_ACCESS_KEY_ID != '' && env.EC2_HOST != '' && env.EC2_SSH_KEY != ''
+      - name: Deploy multi-container stack, restore DVC data & verify live inference on AWS EC2
+        if: env.EC2_HOST != '' && env.EC2_SSH_KEY != ''
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
@@ -135,20 +200,51 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
-          scp docker-compose.yml "$EC2_USER@$EC2_HOST:~/docker-compose.yml"
+          ECR_TOKEN=""
+          if [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            ECR_TOKEN=$(aws ecr get-login-password --region "$AWS_REGION")
+          fi
+
+          scp docker-compose.yml Dockerfile requirements.txt app.py "$EC2_USER@$EC2_HOST:~/FinRaG/"
 
           ssh "$EC2_USER@$EC2_HOST" << EOF
             set -e
-            aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
-            export FINRAG_IMAGE="$REGISTRY/$ECR_REPOSITORY:latest"
-            docker compose pull api mlflow
-            docker compose up -d
-            for i in {1..15}; do
-              if curl -fsS http://127.0.0.1:8000/health; then
-                echo "FinRaG FastAPI service is live and healthy on AWS EC2!"
-                exit 0
+            cd ~/FinRaG
+            if [ -n "$ECR_TOKEN" ] && [ -n "$REGISTRY" ]; then
+              echo "$ECR_TOKEN" | sudo docker login --username AWS --password-stdin "$REGISTRY"
+              export FINRAG_IMAGE="$REGISTRY/$ECR_REPOSITORY:latest"
+              sudo -E docker compose pull api mlflow
+            else
+              sudo docker compose build api
+            fi
+
+            # Authenticated DVC data restore before starting inference
+            if [ -n "$DAGSHUB_TOKEN" ]; then
+              sudo docker run --rm -u root -v "\$PWD:/app" -w /app \
+                -e AWS_ACCESS_KEY_ID="$DAGSHUB_TOKEN" \
+                -e AWS_SECRET_ACCESS_KEY="$DAGSHUB_TOKEN" \
+                "\${FINRAG_IMAGE:-finrag-api:latest}" \
+                bash -c "python -m dvc config --local core.no_scm true && python -m dvc pull && chown -R 1000:1000 /app/data"
+            fi
+
+            sudo -E DAGSHUB_TOKEN="$DAGSHUB_TOKEN" docker compose up -d
+
+            # Strict readiness & live deployed inference check
+            for i in {1..20}; do
+              if curl -fsS http://127.0.0.1:8000/health | grep -q '"status":"ok"'; then
+                echo "Healthcheck passed with indexed dataset!"
+                break
               fi
-              sleep 2
+              if [ "\$i" -eq 20 ]; then
+                sudo docker compose ps
+                sudo docker compose logs api
+                exit 1
+              fi
+              sleep 3
             done
-            exit 1
+
+            curl -fsS -X POST http://127.0.0.1:8000/compare \
+              -H "Content-Type: application/json" \
+              -d '{"tickers":["AAPL","MSFT"],"from_year":2023,"to_year":2024}' | grep -q '"growth_pct":15.67'
+            echo "Deployed AWS EC2 inference verified!"
           EOF

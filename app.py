@@ -3,6 +3,8 @@
 from contextlib import asynccontextmanager
 import io
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Literal, Optional
@@ -10,7 +12,7 @@ from typing import Literal, Optional
 import psycopg
 import torch
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
@@ -83,6 +85,41 @@ def data_files_exist() -> bool:
     return Path(CHUNKS).is_file() and Path(EMBEDDINGS).is_file()
 
 
+def restore_dvc_data() -> bool:
+    """Pull DVC-tracked data from DagsHub S3 if processed files are missing and credentials exist."""
+    if data_files_exist():
+        return True
+    token = os.environ.get('DAGSHUB_TOKEN')
+    access_key = os.environ.get('AWS_ACCESS_KEY_ID') or token
+    secret_key = os.environ.get('AWS_SECRET_ACCESS_KEY') or token
+    if not access_key or not secret_key:
+        return False
+    env = os.environ.copy()
+    env['AWS_ACCESS_KEY_ID'] = access_key
+    env['AWS_SECRET_ACCESS_KEY'] = secret_key
+    env.setdefault('DVC_SITE_CACHE_DIR', str(Path('.dvc/tmp/site-cache').resolve()))
+    try:
+        if not Path('.git').exists():
+            subprocess.run(
+                [sys.executable, '-m', 'dvc', 'config', '--local', 'core.no_scm', 'true'],
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        subprocess.run(
+            [sys.executable, '-m', 'dvc', 'pull'],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except Exception as exc:
+        print(f'DVC data restore failed: {exc}', flush=True)
+        return False
+    return data_files_exist()
+
+
 def get_indexed_chunk_count(dsn: str) -> tuple[bool, int]:
     try:
         with psycopg.connect(dsn, connect_timeout=3) as connection:
@@ -100,15 +137,18 @@ def get_indexed_chunk_count(dsn: str) -> tuple[bool, int]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     dsn = get_dsn()
-    if os.environ.get('FINRAG_AUTO_INDEX', '0') == '1' and data_files_exist():
-        connected, count = get_indexed_chunk_count(dsn)
-        if connected and count == 0:
-            try:
-                settings = load_config()['embedding']
-                with psycopg.connect(dsn, connect_timeout=5) as connection:
-                    index_chunks(connection, settings)
-            except Exception as exc:
-                print(f'Auto-index skipped on startup: {exc}', flush=True)
+    if os.environ.get('FINRAG_AUTO_INDEX', '0') == '1':
+        if not data_files_exist():
+            restore_dvc_data()
+        if data_files_exist():
+            connected, count = get_indexed_chunk_count(dsn)
+            if connected and count == 0:
+                try:
+                    settings = load_config()['embedding']
+                    with psycopg.connect(dsn, connect_timeout=5) as connection:
+                        index_chunks(connection, settings)
+                except Exception as exc:
+                    print(f'Auto-index skipped on startup: {exc}', flush=True)
     if os.environ.get('FINRAG_PRELOAD_MODELS', '0') == '1':
         get_encoder()
         get_generator()
@@ -289,15 +329,18 @@ def _format_comparisons(raw_comparisons, from_year: int, to_year: int) -> list[C
 
 
 @app.get('/health', response_model=HealthResponse, tags=['System'])
-def health_check():
+def health_check(response: Response):
     config = load_config()
     connected, count = get_indexed_chunk_count(get_dsn())
-    status = 'ok' if connected else 'degraded'
+    files_present = data_files_exist()
+    ready = connected and files_present and count > 0
+    status = 'ok' if ready else 'degraded'
+    response.status_code = 200 if ready else 503
     return HealthResponse(
         status=status,
         database_connected=connected,
         indexed_chunks=count,
-        data_files_present=data_files_exist(),
+        data_files_present=files_present,
         embedding_model=config['embedding']['model_id'],
         generation_model=config['generation']['model_id'],
         models_loaded=(_encoder is not None and _language_model is not None),
@@ -307,9 +350,11 @@ def health_check():
 @app.post('/index', response_model=IndexResponse, tags=['System'])
 def rebuild_index():
     if not data_files_exist():
+        restore_dvc_data()
+    if not data_files_exist():
         raise HTTPException(
             status_code=400,
-            detail='DVC processed files not found in data/processed/. Run dvc pull first.',
+            detail='DVC processed files not found in data/processed/. Run dvc pull or set DAGSHUB_TOKEN.',
         )
     settings = load_config()['embedding']
     try:

@@ -14,7 +14,7 @@
   <!-- Background -->
   <rect width="1200" height="680" fill="#0f172a"/>
   <text x="600" y="38" text-anchor="middle" fill="#f8fafc" font-size="22" font-weight="700">FinRaG Phase 2 — AWS Cloud Infrastructure &amp; CI/CD Architecture</text>
-  <text x="600" y="62" text-anchor="middle" fill="#94a3b8" font-size="13">GitHub Actions CI/CD • DagsHub S3 (DVC) • Amazon ECR • AWS EC2 (Docker Compose: FastAPI + pgvector + MLflow)</text>
+  <text x="600" y="62" text-anchor="middle" fill="#94a3b8" font-size="13">GitHub Actions CI/CD • DagsHub S3 (Authenticated DVC Pull) • Amazon ECR • AWS EC2 (3.27.26.65:8000)</text>
 
   <!-- Developer & Source Box -->
   <rect x="30" y="90" width="250" height="230" rx="10" fill="#1e293b" stroke="#334155" stroke-width="2"/>
@@ -36,38 +36,38 @@
 
   <rect x="50" y="400" width="210" height="95" rx="8" fill="#0b1120" stroke="#f59e0b"/>
   <text x="155" y="428" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">DagsHub S3 (DVC Remote)</text>
-  <text x="155" y="448" text-anchor="middle" fill="#94a3b8" font-size="11">4 SEC 10-K Filings (AAPL, MSFT)</text>
+  <text x="155" y="448" text-anchor="middle" fill="#94a3b8" font-size="11">Authenticated DVC Pull (DAGSHUB_TOKEN)</text>
   <text x="155" y="466" text-anchor="middle" fill="#94a3b8" font-size="11">filing_chunks.jsonl &amp; embeddings.npz</text>
 
   <rect x="50" y="520" width="210" height="95" rx="8" fill="#0b1120" stroke="#f59e0b"/>
   <text x="155" y="548" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">Hugging Face Hub</text>
   <text x="155" y="568" text-anchor="middle" fill="#94a3b8" font-size="11">all-MiniLM-L6-v2 (384-d Encoder)</text>
-  <text x="155" y="586" text-anchor="middle" fill="#94a3b8" font-size="11">Qwen2.5-0.5B-Instruct (Generator)</text>
+  <text x="155" y="586" text-anchor="middle" fill="#94a3b8" font-size="11">Qwen2.5-0.5B-Instruct (bfloat16)</text>
 
   <!-- GitHub Actions CI/CD Box -->
   <rect x="320" y="90" width="270" height="230" rx="10" fill="#1e293b" stroke="#334155" stroke-width="2"/>
   <text x="455" y="116" text-anchor="middle" fill="#22c55e" font-size="14" font-weight="700">3. GitHub Actions CI/CD</text>
 
   <rect x="340" y="135" width="230" height="75" rx="8" fill="#0b1120" stroke="#22c55e"/>
-  <text x="455" y="160" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">CI Job: Test &amp; Validate</text>
-  <text x="455" y="178" text-anchor="middle" fill="#94a3b8" font-size="11">pgvector service + unittest suite</text>
-  <text x="455" y="194" text-anchor="middle" fill="#94a3b8" font-size="11">docker compose config &amp; build</text>
+  <text x="455" y="158" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">CI Job: Build &amp; Compose Smoke</text>
+  <text x="455" y="176" text-anchor="middle" fill="#94a3b8" font-size="11">docker compose build &amp; up -d</text>
+  <text x="455" y="192" text-anchor="middle" fill="#94a3b8" font-size="11">17 unit tests + /health (503-&gt;200)</text>
 
   <rect x="340" y="230" width="230" height="70" rx="8" fill="#0b1120" stroke="#22c55e"/>
-  <text x="455" y="256" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">CD Job: Build &amp; AWS Deploy</text>
-  <text x="455" y="276" text-anchor="middle" fill="#94a3b8" font-size="11">Push to ECR &amp; SSH Deploy to EC2</text>
+  <text x="455" y="256" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">CD Job: ECR &amp; EC2 Deploy</text>
+  <text x="455" y="276" text-anchor="middle" fill="#94a3b8" font-size="11">DVC pull, Compose up &amp; /compare check</text>
 
   <line x1="260" y1="265" x2="335" y2="175" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
   <line x1="455" y1="210" x2="455" y2="225" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
 
   <!-- Live Clients Box -->
   <rect x="320" y="350" width="270" height="290" rx="10" fill="#1e293b" stroke="#334155" stroke-width="2"/>
-  <text x="455" y="376" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">5. Live Clients &amp; Endpoints</text>
+  <text x="455" y="376" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">5. Live Public Endpoints</text>
 
   <rect x="340" y="405" width="230" height="90" rx="8" fill="#0b1120" stroke="#38bdf8"/>
-  <text x="455" y="432" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">Web UI &amp; Swagger Docs</text>
-  <text x="455" y="452" text-anchor="middle" fill="#94a3b8" font-size="11">GET / (Interactive Dashboard)</text>
-  <text x="455" y="470" text-anchor="middle" fill="#94a3b8" font-size="11">GET /docs &amp; GET /health</text>
+  <text x="455" y="430" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">Web UI &amp; Swagger Docs</text>
+  <text x="455" y="450" text-anchor="middle" fill="#94a3b8" font-size="11">http://3.27.26.65:8000/</text>
+  <text x="455" y="468" text-anchor="middle" fill="#94a3b8" font-size="11">http://3.27.26.65:8000/docs</text>
 
   <rect x="340" y="520" width="230" height="95" rx="8" fill="#0b1120" stroke="#38bdf8"/>
   <text x="455" y="546" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">REST API Consumers</text>
@@ -76,7 +76,7 @@
 
   <!-- AWS Cloud Infrastructure Box -->
   <rect x="630" y="90" width="540" height="550" rx="12" fill="#1e293b" stroke="#f59e0b" stroke-width="2.5"/>
-  <text x="900" y="118" text-anchor="middle" fill="#f59e0b" font-size="15" font-weight="700">4. AWS Cloud Infrastructure (Region: us-east-1)</text>
+  <text x="900" y="118" text-anchor="middle" fill="#f59e0b" font-size="15" font-weight="700">4. AWS Cloud Infrastructure (EC2 Public IP: 3.27.26.65)</text>
 
   <!-- Amazon ECR -->
   <rect x="660" y="140" width="480" height="75" rx="8" fill="#0b1120" stroke="#f59e0b"/>
@@ -85,14 +85,14 @@
 
   <!-- AWS EC2 Instance -->
   <rect x="660" y="240" width="480" height="375" rx="10" fill="#111827" stroke="#38bdf8" stroke-width="2"/>
-  <text x="900" y="266" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">Amazon EC2 Instance (Docker Compose Multi-Container Runtime)</text>
+  <text x="900" y="266" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">Amazon EC2 Instance (Ubuntu 24.04 + Docker Compose)</text>
 
   <!-- FastAPI Container -->
   <rect x="685" y="285" width="430" height="105" rx="8" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
   <text x="900" y="310" text-anchor="middle" fill="#22c55e" font-size="13" font-weight="700">Container 1: finrag-api (FastAPI + Uvicorn :8000)</text>
-  <text x="900" y="332" text-anchor="middle" fill="#f8fafc" font-size="11">• MiniLM Query Encoder + Qwen2.5-0.5B Cited Answer Generator</text>
-  <text x="900" y="350" text-anchor="middle" fill="#f8fafc" font-size="11">• LangGraph Researcher + Verifier Revenue Comparison Workflow</text>
-  <text x="900" y="368" text-anchor="middle" fill="#94a3b8" font-size="11">• Startup Auto-Indexer (FINRAG_AUTO_INDEX=1) &amp; Healthcheck</text>
+  <text x="900" y="332" text-anchor="middle" fill="#f8fafc" font-size="11">• MiniLM Encoder + Qwen2.5-0.5B Cited Answer Generator + LangGraph Agent</text>
+  <text x="900" y="350" text-anchor="middle" fill="#f8fafc" font-size="11">• Auto DVC Restore (restore_dvc_data) &amp; Auto-Indexer (FINRAG_AUTO_INDEX=1)</text>
+  <text x="900" y="368" text-anchor="middle" fill="#94a3b8" font-size="11">• Healthcheck: GET :8000/health (HTTP 200 when 4,096 chunks ready, 503 otherwise)</text>
 
   <!-- pgvector Container -->
   <rect x="685" y="410" width="210" height="115" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
@@ -100,7 +100,7 @@
   <text x="790" y="455" text-anchor="middle" fill="#f8fafc" font-size="11">PostgreSQL 17 + pgvector (:5432)</text>
   <text x="790" y="475" text-anchor="middle" fill="#94a3b8" font-size="10">• 4,096 Indexed 10-K Chunks</text>
   <text x="790" y="492" text-anchor="middle" fill="#94a3b8" font-size="10">• HNSW Cosine + GIN Full-Text</text>
-  <text x="790" y="509" text-anchor="middle" fill="#94a3b8" font-size="10">• RRF Hybrid Search</text>
+  <text x="790" y="509" text-anchor="middle" fill="#94a3b8" font-size="10">• Healthcheck: pg_isready</text>
 
   <!-- MLflow Container -->
   <rect x="905" y="410" width="210" height="115" rx="8" fill="#1e293b" stroke="#a855f7" stroke-width="1.5"/>
@@ -108,11 +108,11 @@
   <text x="1010" y="455" text-anchor="middle" fill="#f8fafc" font-size="11">MLflow Tracking Server (:5000)</text>
   <text x="1010" y="475" text-anchor="middle" fill="#94a3b8" font-size="10">• SQLite Tracking Store</text>
   <text x="1010" y="492" text-anchor="middle" fill="#94a3b8" font-size="10">• Model Registry (FinRaG-MiniLM)</text>
-  <text x="1010" y="509" text-anchor="middle" fill="#94a3b8" font-size="10">• Hit@1 / Hit@5 Eval Artifacts</text>
+  <text x="1010" y="509" text-anchor="middle" fill="#94a3b8" font-size="10">• Healthcheck: GET :5000/health</text>
 
   <!-- Persistent Volumes -->
   <rect x="685" y="545" width="430" height="50" rx="6" fill="#0b1120" stroke="#475569"/>
-  <text x="900" y="575" text-anchor="middle" fill="#94a3b8" font-size="12">Persistent Docker Volumes (EBS): pgdata • model_cache (.model-cache) • mlflow_data (.mlflow)</text>
+  <text x="900" y="575" text-anchor="middle" fill="#94a3b8" font-size="12">Persistent Docker Volumes (EBS): ./data • pgdata • model_cache • mlflow_data</text>
 
   <!-- Arrows connecting subsystems -->
   <line x1="570" y1="255" x2="655" y2="178" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
