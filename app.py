@@ -16,10 +16,12 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from agents import INITIAL_TOP_K, build_workflow, choose_search
-from answer import INSUFFICIENT, generate_answer, load_generator
+from answer import INSUFFICIENT, MODEL_FILES as GEN_MODEL_FILES, generate_answer
 from comparison import calculate_growth, compare_revenue, statement_candidates
 from embed import load_model
+from huggingface_hub import snapshot_download
 from retrieval import CHUNKS, EMBEDDINGS, hybrid_search, index_chunks, search
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
 DEFAULT_DSN = 'postgresql://finrag:finrag@127.0.0.1:55432/finrag'
@@ -57,7 +59,23 @@ def get_generator():
             if _tokenizer is None or _language_model is None:
                 settings = load_config()['generation']
                 torch.set_num_threads(min(4, torch.get_num_threads()))
-                _tokenizer, _language_model = load_generator(settings)
+                directory = Path('.model-cache') / settings['revision']
+                if not all((directory / filename).is_file() for filename in GEN_MODEL_FILES):
+                    snapshot_download(
+                        settings['model_id'],
+                        revision=settings['revision'],
+                        allow_patterns=GEN_MODEL_FILES,
+                        local_dir=directory,
+                    )
+                _tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
+                _language_model = AutoModelForCausalLM.from_pretrained(
+                    directory,
+                    local_files_only=True,
+                    use_safetensors=True,
+                    dtype=torch.bfloat16,
+                    low_cpu_mem_usage=True,
+                )
+                _language_model.eval()
     return _tokenizer, _language_model
 
 
