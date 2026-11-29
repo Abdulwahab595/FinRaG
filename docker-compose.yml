@@ -40,9 +40,6 @@ services:
       - mlflow_data:/app/.mlflow
 
   mlflow:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: ${FINRAG_IMAGE:-finrag-api:latest}
     container_name: finrag-mlflow
     restart: unless-stopped

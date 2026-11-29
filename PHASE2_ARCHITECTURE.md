@@ -136,4 +136,7 @@ docker compose up --build -d
    - `DAGSHUB_TOKEN`: Your DagsHub token so DVC data pulls automatically
 3. **Push to `main`**:
    - GitHub Actions runs [ci-cd.yml](file:///d:/Semester%2011/MLOPs/FinRaG-main/FinRaG-main/.github/workflows/ci-cd.yml), executes the test suite, builds and pushes the image to Amazon ECR, deploys the Docker Compose stack to EC2, and verifies `http://<EC2_HOST>:8000/health`.
-   - Your **Live Service Endpoint** will be publicly accessible at `http://<EC2_PUBLIC_IP>:8000/` and `http://<EC2_PUBLIC_IP>:8000/docs`.
+   - Your **Live Service Endpoint** is publicly accessible at:
+  - **Interactive Web UI:** http://3.27.26.65:8000/
+  - **Swagger OpenAPI Docs:** http://3.27.26.65:8000/docs
+  - **Live Healthcheck JSON:** http://3.27.26.65:8000/health
